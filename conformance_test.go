@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -544,5 +545,47 @@ func TestServer_AcceptTCP(t *testing.T) {
 	}
 	if reply != 42 {
 		t.Fatalf("got %d want 42", reply)
+	}
+}
+
+// Regression: passing a nil context to Batch.Do / HTTPBatch.Do must not panic.
+// Client.Call already tolerates nil ctx; the batch variants used to blindly
+// select on <-ctx.Done() and crash.
+func TestBatch_NilCtxDoesNotPanic(t *testing.T) {
+	client, cleanup := newTestServer(t, Arith{})
+	defer cleanup()
+
+	batch := client.NewBatch()
+	var r1 int
+	if err := batch.Call("Arith.Add", []int{1, 2}, &r1); err != nil {
+		t.Fatal(err)
+	}
+	//nolint:staticcheck // deliberately passing nil ctx for this regression test
+	if err := batch.Do(nil); err != nil {
+		t.Fatalf("Batch.Do(nil): %v", err)
+	}
+	if r1 != 3 {
+		t.Fatalf("r1=%d want 3", r1)
+	}
+}
+
+func TestHTTPBatch_NilCtxDoesNotPanic(t *testing.T) {
+	srv := NewServer()
+	_ = srv.Register(Arith{})
+	hs := httptest.NewServer(srv.HTTPHandler())
+	defer hs.Close()
+
+	client := NewHTTPClient(hs.URL)
+	batch := client.NewBatch()
+	var r1 int
+	if err := batch.Call("Arith.Add", []int{5, 6}, &r1); err != nil {
+		t.Fatal(err)
+	}
+	//nolint:staticcheck // deliberately passing nil ctx for this regression test
+	if err := batch.Do(nil); err != nil {
+		t.Fatalf("HTTPBatch.Do(nil): %v", err)
+	}
+	if r1 != 11 {
+		t.Fatalf("r1=%d want 11", r1)
 	}
 }
